@@ -39,23 +39,20 @@ O fluxo de uma consulta funciona assim:
 Para executar este projeto, sua estrutura de pastas deve ser exatamente esta:
 
 ```
-docker-lakehouse/
+trino-iceberg-lab/
 │
 ├── docker-compose.yml
+├── Dockerfile
 │
-├── hive-config/
-│   └── hive-site.xml
-│
-├── hive-metastore-docker/
-│   └── Dockerfile
-│
-└── trino-config/
-    ├── config.properties
-    ├── jvm.config
-    ├── log.properties
-    └── catalog/
-        ├── iceberg.properties
-        └── minio.properties
+└── config/
+    ├── hive/
+    │   └── hive-site.xml
+    └── trino/
+        ├── catalog/
+        │   ├── hive.properties
+        │   └── iceberg.properties
+        ├── config.properties
+        └── jvm.config
 ```
 
 ---
@@ -151,7 +148,7 @@ services:
 
   # 5. O Motor de Consulta (Trino)
   trino:
-    image: trinodb/trino:435
+    image: trinodb/trino:477
     container_name: trino
     depends_on:
       - hive-metastore
@@ -165,198 +162,200 @@ services:
       - trino-network
 ```
 
-### 2. `hive-metastore-docker/Dockerfile`
+### 2. `Dockerfile`
 
 Este Dockerfile cria uma imagem customizada do Hive Metastore, adicionando todos os drivers (JARs) necessários que vêm faltando na imagem oficial (S3, Postgres e dependências do AWS SDK).
 
 ```dockerfile
 # 1. Partimos da imagem 4.1.0
-FROM apache/hive-metastore:4.1.0
+FROM apache/hive:4.0.0
 
-# 2. Trocamos para o usuário ROOT para ter permissão de escrita
-USER root
-
-# 3. Definimos as versões de TODOS os JARs
+# 2. Definimos as versões dos JARs compatíveis
 ENV HADOOP_VERSION=3.3.6
 ENV AWS_JAVA_SDK_VERSION=1.12.367
 ENV POSTGRES_JDBC_VERSION=42.7.3
-ENV AWS_SDK_V2_VERSION=2.17.292 
 
-# 4. Baixamos todos os JARs que faltam
+USER root
+
+RUN apt-get update && apt-get install -y curl
+
+# 3. Baixamos os JARs que faltam e os colocamos na pasta /opt/hive/lib/
 RUN curl -L -o /opt/hive/lib/hadoop-aws-${HADOOP_VERSION}.jar \
-    [https://repo1.maven.org/maven2/org/apache/hadoop/hadoop-aws/$](https://repo1.maven.org/maven2/org/apache/hadoop/hadoop-aws/$){HADOOP_VERSION}/hadoop-aws-${HADOOP_VERSION}.jar && \
+    https://repo1.maven.org/maven2/org/apache/hadoop/hadoop-aws/${HADOOP_VERSION}/hadoop-aws-${HADOOP_VERSION}.jar && \
     \
-    # AWS SDK v1 (Necessário pelo hadoop-aws)
     curl -L -o /opt/hive/lib/aws-java-sdk-bundle-${AWS_JAVA_SDK_VERSION}.jar \
-    [https://repo1.maven.org/maven2/com/amazonaws/aws-java-sdk-bundle/$](https://repo1.maven.org/maven2/com/amazonaws/aws-java-sdk-bundle/$){AWS_JAVA_SDK_VERSION}/aws-java-sdk-bundle-${AWS_JAVA_SDK_VERSION}.jar && \
+    https://repo1.maven.org/maven2/com/amazonaws/aws-java-sdk-bundle/${AWS_JAVA_SDK_VERSION}/aws-java-sdk-bundle-${AWS_JAVA_SDK_VERSION}.jar && \
     \
-    # Driver do Postgres
     curl -L -o /opt/hive/lib/postgresql-${POSTGRES_JDBC_VERSION}.jar \
-    [https://repo1.maven.org/maven2/org/postgresql/postgresql/$](https://repo1.maven.org/maven2/org/postgresql/postgresql/$){POSTGRES_JDBC_VERSION}/postgresql-${POSTGRES_JDBC_VERSION}.jar && \
-    \
-    # --- INÍCIO DAS DEPENDÊNCIAS DO AWS SDK v2 ---
-    # (Necessárias pelo hadoop-aws-3.3.6 para autorização)
-    #
-    # Core
-    curl -L -o /opt/hive/lib/awscore-${AWS_SDK_V2_VERSION}.jar \
-    [https://repo1.maven.org/maven2/software/amazon/awssdk/awscore/$](https://repo1.maven.org/maven2/software/amazon/awssdk/awscore/$){AWS_SDK_V2_VERSION}/awscore-${AWS_SDK_V2_VERSION}.jar && \
-    \
-    curl -L -o /opt/hive/lib/sdk-core-${AWS_SDK_V2_VERSION}.jar \
-    [https://repo1.maven.org/maven2/software/amazon/awssdk/sdk-core/$](https://repo1.maven.org/maven2/software/amazon/awssdk/sdk-core/$){AWS_SDK_V2_VERSION}/sdk-core-${AWS_SDK_V2_VERSION}.jar && \
-    \
-    # Serviços
-    curl -L -o /opt/hive/lib/s3-${AWS_SDK_V2_VERSION}.jar \
-    [https://repo1.maven.org/maven2/software/amazon/awssdk/s3/$](https://repo1.maven.org/maven2/software/amazon/awssdk/s3/$){AWS_SDK_V2_VERSION}/s3-${AWS_SDK_V2_VERSION}.jar && \
-    \
-    curl -L -o /opt/hive/lib/sts-${AWS_SDK_V2_VERSION}.jar \
-    [https://repo1.maven.org/maven2/software/amazon/awssdk/sts/$](https://repo1.maven.org/maven2/software/amazon/awssdk/sts/$){AWS_SDK_V2_VERSION}/sts-${AWS_SDK_V2_VERSION}.jar && \
-    \
-    # Dependências transitivas
-    curl -L -o /opt/hive/lib/utils-${AWS_SDK_V2_VERSION}.jar \
-    [https://repo1.maven.org/maven2/software/amazon/awssdk/utils/$](https://repo1.maven.org/maven2/software/amazon/awssdk/utils/$){AWS_SDK_V2_VERSION}/utils-${AWS_SDK_V2_VERSION}.jar && \
-    \
-    curl -L -o /opt/hive/lib/http-client-spi-${AWS_SDK_V2_VERSION}.jar \
-    [https://repo1.maven.org/maven2/software/amazon/awssdk/http-client-spi/$](https://repo1.maven.org/maven2/software/amazon/awssdk/http-client-spi/$){AWS_SDK_V2_VERSION}/http-client-spi-${AWS_SDK_V2_VERSION}.jar && \
-    \
-    curl -L -o /opt/hive/lib/third-party-deps-${AWS_SDK_V2_VERSION}.jar \
-    [https://repo1.maven.org/maven2/software/amazon/awssdk/third-party-deps/$](https://repo1.maven.org/maven2/software/amazon/awssdk/third-party-deps/$){AWS_SDK_V2_VERSION}/third-party-deps-${AWS_SDK_V2_VERSION}.jar
-    # --- FIM DAS DEPENDÊNCIAS DO AWS SDK v2 ---
-
-# 5. Retornamos ao usuário padrão
+    https://repo1.maven.org/maven2/org/postgresql/postgresql/${POSTGRES_JDBC_VERSION}/postgresql-${POSTGRES_JDBC_VERSION}.jar
+  
 USER hive
 ```
 
-### 3. `hive-config/hive-site.xml`
+### 3. `config/hive/hive-site.xml`
 
 Configuração principal do Hive Metastore.
 
 ```xml
 <?xml version="1.0" encoding="UTF-8" standalone="no"?>
 <configuration>
+    <property>
+        <name>javax.jdo.option.ConnectionURL</name>
+        <value>jdbc:postgresql://postgres-db:5432/metastore</value>
+    </property>
+    <property>
+        <name>javax.jdo.option.ConnectionDriverName</name>
+        <value>org.postgresql.Driver</value>
+    </property>
+    <property>
+        <name>javax.jdo.option.ConnectionUserName</name>
+        <value>hive</value>
+    </property>
+    <property>
+        <name>javax.jdo.option.ConnectionPassword</name>
+        <value>hive</value>
+    </property>
 
-  <property>
-    <name>javax.jdo.option.ConnectionDriverName</name>
-    <value>org.postgresql.Driver</value>
-  </property>
-  <property>
-    <name>javax.jdo.option.ConnectionURL</name>
-    <value>jdbc:postgresql://postgres-metastore-db:5432/metastore</value>
-  </property>
-  <property>
-    <name>javax.jdo.option.ConnectionUserName</name>
-    <value>hive</value>
-  </property>
-  <property>
-    <name>javax.jdo.option.ConnectionPassword</name>
-    <value>hive</value>
-  </property>
+    <property>
+        <name>datanucleus.autoCreateSchema</name>
+        <value>false</value>
+    </property>
+    <property>
+        <name>hive.metastore.schema.verification</name>
+        <value>true</value>
+    </property>
+    <property>
+        <name>hive.metastore.schema.verification.record.version</name>
+        <value>true</value>
+    </property>
 
-  <property>
-    <name>hive.metastore.warehouse.dir</name>
-    <value>s3a://data-lake/warehouse</value>
-  </property>
+    <property>
+        <name>hive.metastore.warehouse.dir</name>
+        <value>s3a://hive/warehouse</value>
+    </property>
 
-  <property>
-    <name>fs.s3a.endpoint</name>
-    <value>http://minio:9000</value>
-  </property>
-  <property>
-    <name>fs.s3a.access.key</name>
-    <value>minioadmin</value>
-  </property>
-  <property>
-    <name>fs.s3a.secret.key</name>
-    <value>minioadmin</value>
-  </property>
-  <property>
-    <name>fs.s3a.path.style.access</name>
-    <value>true</value>
-  </property>
-  <property>
-    <name>fs.s3a.impl</name>
-    <value>org.apache.hadoop.fs.s3a.S3AFileSystem</value>
-  </property>
+    <property>
+        <name>fs.defaultFS</name>
+        <value>s3a://minio:9000</value>
+    </property>
+    <property>
+        <name>fs.s3a.connection.ssl.enabled</name>
+        <value>false</value>
+    </property>
+    <property>
+        <name>fs.s3a.impl</name>
+        <value>org.apache.hadoop.fs.s3a.S3AFileSystem</value>
+    </property>
+    <property>
+        <name>fs.s3a.endpoint</name>
+        <value>http://minio:9000</value>
+    </property>
+    <property>
+        <name>fs.s3a.access.key</name>
+        <value>minio</value>
+    </property>
+    <property>
+        <name>fs.s3a.secret.key</name>
+        <value>minio123</value>
+    </property>
+    <property>
+        <name>fs.s3a.path.style.access</name>
+        <value>true</value>
+    </property>
 
-  <property>
-    <name>hive.metastore.schema.verification</name>
-    <value>false</value>
-  </property>
-  <property>
-    <name>datanucleus.schema.autoCreateTables</name>
-    <value>true</value>
-  </property>
-  
-  <property>
-    <name>hive.metastore.pre.event.listeners</name>
-    <value>org.apache.hadoop.hive.ql.security.authorization.AuthorizationPreEventListener</value>
-  </property>
-  <property>
-    <name>hive.security.metastore.authorization.manager</name>
-    <value>org.apache.hadoop.hive.ql.security.authorization.StorageBasedAuthorizationProvider</value>
-  </property>
-
+    <property>
+        <name>metastore.thrift.uris</name>
+        <value>thrift://hive-metastore:9083</value>
+    </property>
+     <property>
+        <name>metastore.task.threads.always</name>
+        <value>org.apache.hadoop.hive.metastore.events.EventCleanerTask,org.apache.hadoop.hive.metastore.MaterializationsCacheCleanerTask</value>
+    </property>
+    <property>
+        <name>metastore.expression.proxy</name>
+        <value>org.apache.hadoop.hive.metastore.DefaultPartitionExpressionProxy</value>
+    </property>
+    <property>
+        <name>hive.metastore.pre.event.listeners</name>
+        <value>org.apache.hadoop.hive.ql.security.authorization.AuthorizationPreEventListener</value>
+    </property>
+    <property>
+        <name>hive.security.metastore.authorization.manager</name>
+        <value>org.apache.hadoop.hive.ql.security.authorization.StorageBasedAuthorizationProvider</value>
+    </property>
 </configuration>
 ```
 
-### 4. `trino-config/config.properties`
+### 4. `config/trino/config.properties`
 
 ```properties
 coordinator=true
 node-scheduler.include-coordinator=true
 http-server.http.port=8080
-query.max-memory=1GB
-query.max-memory-per-node=1GB
-discovery-server.enabled=true
-discovery.uri=http://trino-coordinator:8080
+discovery.uri=http://localhost:8080
+query.max-memory=6GB
+query.max-memory-per-node=6GB
+node.environment=development
 ```
 
-### 5. `trino-config/jvm.config`
+### 5. `config/trino/jvm.config`
 
 ```
 -server
--Xmx2G
--XX:+UseG1GC
--XX:G1HeapRegionSize=16M
--XX:+UseLargePages
+-Xmx11G
+-XX:InitialRAMPercentage=80
+-XX:MaxRAMPercentage=80
+-XX:G1HeapRegionSize=32M
+-XX:+ExplicitGCInvokesConcurrent
 -XX:+ExitOnOutOfMemoryError
--Djava.security.krb5.conf=/dev/null
+-XX:+HeapDumpOnOutOfMemoryError
+-XX:-OmitStackTraceInFastThrow
+-XX:ReservedCodeCacheSize=512M
+-XX:PerMethodRecompilationCutoff=10000
+-XX:PerBytecodeRecompilationCutoff=10000
+-Djdk.attach.allowAttachSelf=true
+-Djdk.nio.maxCachedBufferSize=2000000
+-Dfile.encoding=UTF-8
+-XX:+EnableDynamicAgentLoading
 ```
 
-### 6. `trino-config/log.properties`
-
-```properties
-io.trino=INFO
-```
-
-### 7. `trino-config/catalog/iceberg.properties`
+### 6. `config/trino/catalog/iceberg.properties`
 
 Este arquivo configura o conector Iceberg.
 
 ```properties
 connector.name=iceberg
-iceberg.catalog.type=hive
+iceberg.catalog.type=hive_metastore
+iceberg.file-format=PARQUET
+iceberg.compression-codec=ZSTD
+iceberg.unique-table-location=false
+iceberg.register-table-procedure.enabled=true
 hive.metastore.uri=thrift://hive-metastore:9083
-
-# Configurações do S3 (MinIO)
-hive.s3.endpoint=http://minio:9000
-hive.s3.aws-access-key=minioadmin
-hive.s3.aws-secret-key=minioadmin
-hive.s3.path-style-access=true
+fs.native-s3.enabled=true
+s3.endpoint=http://minio:9000
+s3.aws-access-key=minio
+s3.aws-secret-key=minio123
+s3.path-style-access=true
+s3.region=us-east-1
 ```
 
-### 8. `trino-config/catalog/minio.properties`
+### 7. `config/trino/catalog/hive.properties`
 
 (Bônus) Conector Hive para ler dados "não-Iceberg" (ex: CSVs, Parquets soltos).
 
 ```properties
 connector.name=hive
 hive.metastore.uri=thrift://hive-metastore:9083
-
-# Configurações do S3 (MinIO)
-hive.s3.endpoint=http://minio:9000
-hive.s3.aws-access-key=minioadmin
-hive.s3.aws-secret-key=minioadmin
-hive.s3.path-style-access=true
+hive.storage-format=PARQUET
+hive.compression-codec=ZSTD
+hive.metastore.thrift.delete-files-on-drop=true
+hive.non-managed-table-writes-enabled=true
+fs.native-s3.enabled=true
+s3.path-style-access=true
+s3.endpoint=http://minio:9000
+s3.aws-access-key=minio
+s3.aws-secret-key=minio123
+s3.region=us-east-1
 ```
 
 ---
@@ -384,15 +383,15 @@ Com todos os arquivos acima criados na estrutura correta:
     docker compose logs -f hive-metastore
     
     # Ver logs específicos do trino
-    docker compose logs -f trino-coordinator
+    docker compose logs -f trino
     ```
 
 ## 💻 Acessando os Serviços
 
 * **Trino Web UI:** `http://localhost:8080`
 * **MinIO Web UI:** `http://localhost:9001`
-    * **Usuário:** `minioadmin`
-    * **Senha:** `minioadmin`
+    * **Usuário:** `minio`
+    * **Senha:** `minio123`
 
 ## ✅ Testando o Ambiente
 
@@ -401,7 +400,7 @@ Vamos conectar ao Trino e criar nossa primeira tabela Iceberg.
 1.  Abra um shell dentro do contêiner do Trino:
 
     ```bash
-    docker exec -it trino-coordinator trino
+    docker exec -it trino trino
     ```
 
 2.  Você verá o prompt `trino>`. Agora, execute os seguintes comandos SQL:
@@ -410,14 +409,14 @@ Vamos conectar ao Trino e criar nossa primeira tabela Iceberg.
     *Nota: O `location` é crucial. Ele diz ao Trino para usar nosso bucket MinIO.*
 
     ```sql
-    CREATE SCHEMA iceberg.default
-    WITH (location = 's3a://data-lake/warehouse/default');
+    CREATE SCHEMA iceberg.teste
+    WITH (location = 's3a://iceberg/teste/');
     ```
 
 4.  **Criar uma Tabela:**
 
     ```sql
-    CREATE TABLE iceberg.default.usuarios (
+    CREATE TABLE iceberg.teste.usuarios (
         id INT,
         nome VARCHAR,
         data_cadastro DATE
@@ -431,7 +430,7 @@ Vamos conectar ao Trino e criar nossa primeira tabela Iceberg.
 5.  **Inserir Dados (Transação 1):**
 
     ```sql
-    INSERT INTO iceberg.default.usuarios VALUES
+    INSERT INTO iceberg.teste.usuarios VALUES
     (1, 'Alice', DATE '2023-01-01'),
     (2, 'Bob', DATE '2023-01-02');
     ```
@@ -439,7 +438,7 @@ Vamos conectar ao Trino e criar nossa primeira tabela Iceberg.
 6.  **Consultar os Dados:**
 
     ```sql
-    SELECT * FROM iceberg.default.usuarios;
+    SELECT * FROM iceberg.teste.usuarios;
     ```
     *Resultado:*
     ```
@@ -451,7 +450,7 @@ Vamos conectar ao Trino e criar nossa primeira tabela Iceberg.
     ```
 
 7.  **Verificar os Arquivos no MinIO:**
-    Vá até a UI do MinIO (`http://localhost:9001`) e navegue para `data-lake/warehouse/default/usuarios`. Você verá:
+    Vá até a UI do MinIO (`http://localhost:9001`) e navegue para `iceberg/teste/usuarios`. Você verá:
     * `data/`: Contém os arquivos Parquet com os dados reais.
     * `metadata/`: Contém os manifestos e snapshots do Iceberg (a "mágica"!).
 
