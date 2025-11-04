@@ -1,0 +1,94 @@
+networks:
+  trino-network:
+    driver: bridge
+
+volumes:
+  postgres-data:
+  minio-data:
+
+services:
+  # 1. Banco de dados do Metastore
+  postgres-db:
+    image: postgres:14
+    container_name: postgres-db
+    hostname: postgres-db
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    environment:
+      - POSTGRES_DB=metastore
+      - POSTGRES_USER=hive
+      - POSTGRES_PASSWORD=hive
+    ports:
+      - "5432:5432" # Opcional: para debug
+    networks:
+      - trino-network
+
+  # 2. Storage de Objetos (S3)
+  minio:
+    image: minio/minio:RELEASE.2025-09-07T16-13-09Z
+    container_name: minio
+    volumes:
+      - minio-data:/data
+    environment:
+      - MINIO_ROOT_USER=minio
+      - MINIO_ROOT_PASSWORD=minio123
+    command: server /data --console-address ":9001"
+    ports:
+      - "9000:9000" # API S3
+      - "9001:9001" # Console Web
+    networks:
+      - trino-network
+
+  # 3. Setup do Bucket no MinIO
+  minio-setup:
+    image: minio/mc:latest
+    container_name: minio-setup
+    depends_on:
+      - minio
+    entrypoint: >
+      /bin/sh -c "
+      sleep 10;
+      until (/usr/bin/mc alias set local http://minio:9000 minio minio123) do echo '...waiting...' && sleep 1; done;
+      /usr/bin/mc rm -r --force local/iceberg;
+      /usr/bin/mc rm -r --force local/hive;
+      /usr/bin/mc mb local/iceberg;
+      /usr/bin/mc mb local/hive; 
+      /usr/bin/mc anonymous set public local/iceberg;
+      /usr/bin/mc anonymous set public local/hive;
+      exit 0;
+      "
+    networks:
+      - trino-network
+
+  # 4. O Catálogo (Hive Metastore)
+  hive-metastore:
+    build: .
+    container_name: hive-metastore
+    depends_on:
+      - postgres-db
+      - minio-setup
+    volumes:
+      # Injeta o hive-site.xml que criamos
+      - ./config/hive/hive-site.xml:/opt/hive/conf/hive-site.xml
+    environment:
+      SERVICE_NAME: metastore
+      DB_DRIVER: postgres
+    ports:
+      - "9083:9083" # Porta Thrift para o Trino conectar
+    networks:
+      - trino-network
+
+  # 5. O Motor de Consulta (Trino)
+  trino:
+    image: trinodb/trino:477
+    container_name: trino
+    depends_on:
+      - hive-metastore
+    volumes:
+      # Injeta toda a pasta de config do Trino
+      - ./config/trino:/etc/trino
+
+    ports:
+      - "8080:8080" # UI e API do Trino
+    networks:
+      - trino-network
